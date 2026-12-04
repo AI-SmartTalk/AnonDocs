@@ -127,6 +127,15 @@ CHUNK_OVERLAP=0
 ENABLE_PARALLEL_CHUNKS=false
 ```
 
+## Livrer
+
+Merging to `main` only runs CI and builds the tested image. `make release` (patch),
+`make release-minor` or `make release-major`, from an up-to-date `main`, pushes a `vX.Y.Z`
+tag that runs `.github/workflows/deploy.yml`. Redeploy or roll back:
+`gh workflow run deploy.yml --ref vX.Y.Z`. While the repository variable
+`CORE_DEPLOY_ENABLED` is not `true`, the tag delivers to the old VPS through
+`deploy-legacy.yml`; once it is, to the shared core VPS ([deploy/CORE-MIGRATION.md](deploy/CORE-MIGRATION.md)).
+
 ## API Endpoints
 
 > **🔄 Real-time Progress Tracking**: For integration teams needing progress updates, see [STREAMING_API.md](./STREAMING_API.md) for detailed SSE streaming documentation.
