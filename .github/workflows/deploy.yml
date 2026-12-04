@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'auto follows CORE_DEPLOY_ENABLED; core forces the switch-over; none builds/tests only'
+        description: 'auto: legacy host while deploy-legacy.yml exists and CORE_DEPLOY_ENABLED is not true, else core; core forces it; none builds/tests only'
         type: choice
         options: [auto, core, none]
         default: auto
@@ -35,7 +35,7 @@ permissions:
   packages: write
 
 jobs:
-  # Single source of truth: a vX.Y.Z tag goes to core when CORE_DEPLOY_ENABLED=true, else to the legacy host.
+  # A vX.Y.Z tag goes to the legacy host while deploy-legacy.yml exists and CORE_DEPLOY_ENABLED is not true, else to core.
   target:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -66,10 +66,8 @@ jobs:
           fi
           [[ "$GITHUB_REF_TYPE" = tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Deploy a delivered tag: --ref vX.Y.Z'; exit 2; }
           git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH" || { echo "::error::$GITHUB_REF_NAME is not on $DEFAULT_BRANCH"; exit 2; }
-          if [[ "$want" = core || "$CORE_ENABLED" = true ]]; then target=core
-          elif [[ "$LEGACY" = true ]]; then target=legacy
-          else target=none; echo "::notice::CORE_DEPLOY_ENABLED is not true and $APP has no legacy deploy: nothing delivered"
-          fi
+          # Without deploy-legacy.yml, core is the only host: CORE_DEPLOY_ENABLED then only arms Verify core.
+          if [[ "$want" = core || "$CORE_ENABLED" = true || "$LEGACY" != true ]]; then target=core; else target=legacy; fi
           if [[ "$MIGRATE" = true ]]; then
             [[ "$target" = core ]] || { echo '::error::Migration requires target=core'; exit 2; }
             [[ "$APP" != anondocs-website ]] || { echo '::error::Static sites have no source state to import'; exit 2; }
@@ -282,7 +280,7 @@ jobs:
           {
             echo "Application: $APP"
             echo "Image: $IMAGE"
-            echo "Target ready over Docker HTTP. Change the domain A record to 212.132.108.151 on OVH."
+            echo "Target ready over Docker HTTP. Point the domain A record to 212.132.108.151 (aismarttalk.tech zone: Cloudflare, DNS only)."
             echo "HTTPS certificate issuance starts when DNS points to the target."
             echo "Run Verify core after DNS propagation: https://$DOMAIN"
           } >> "$GITHUB_STEP_SUMMARY"
