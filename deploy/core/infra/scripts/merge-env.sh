@@ -29,7 +29,7 @@ if [ -f .env ]; then
             [A-Za-z_]*=*) key="${line%%=*}" ;;
             *) continue ;;
         esac
-        if ! printf '%s\n' "$incoming_keys" | grep -qx "$key"; then
+        if ! grep -qx "$key" <<< "$incoming_keys"; then
             printf '%s\n' "$line" >> .env.carried
         fi
     done < .env

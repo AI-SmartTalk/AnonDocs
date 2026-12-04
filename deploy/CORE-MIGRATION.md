@@ -1,8 +1,8 @@
 # Déploiement sur core
 
-Le workflow `Deploy to core` construit/teste une image puis peut appliquer son
-digest à `212.132.108.151`. Les pushes ne déploient pas tant que
-`CORE_DEPLOY_ENABLED` ne vaut pas `true`.
+Un merge construit et teste l'image sans rien livrer. Le tag `vX.Y.Z` posé par
+`make release` livre sur l'ancien VPS (`deploy-legacy.yml`) tant que
+`CORE_DEPLOY_ENABLED` ne vaut pas `true`, puis sur `212.132.108.151`.
 
 Le Compose `docker-compose.core.yml` et `deploy/core/infra` sont dédiés au serveur
 partagé. `docker-compose.prod.yml` reste celui de l'ancien VPS. Le bootstrap
