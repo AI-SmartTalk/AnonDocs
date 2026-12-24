@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "prebuild": "npm run build -w @aismarttalk/anondocs-core",
     "predev": "npm run build -w @aismarttalk/anondocs-core",
-    "test": "npm test -w @aismarttalk/anondocs-core && node --import tsx --test --test-timeout=60000 test/*.test.ts"
+    "test": "npm test -w @aismarttalk/anondocs-core && node --import tsx --test --test-force-exit --test-timeout=60000 test/*.test.ts"
   },
   "keywords": [
     "anonymization",

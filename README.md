@@ -406,6 +406,7 @@ with open('document.pdf', 'rb') as f:
 | `DOWNLOAD_TTL_MINUTES`   | `60`     | Lifetime of a redacted copy on disk                  |
 | `OCR_ENABLED`            | `true`   | Read scanned pages locally (French); plan 1 GB of RAM |
 | `MAX_PAGES`              | `100`    | Longest PDF accepted                                 |
+| `LLM_TIMEOUT_MS` | `120000` | Longest wait for one answer of the model, tried twice |
 
 ## Performance
 

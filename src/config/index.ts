@@ -50,6 +50,8 @@ export const config = {
       : undefined,
 
     // Default provider selection
+    /** Longest wait for one answer of the model, in milliseconds. */
+    timeoutMs: parseInt(process.env.LLM_TIMEOUT_MS || '120000', 10),
     defaultProvider: (process.env.DEFAULT_LLM_PROVIDER || 'openai') as
       | 'openai'
       | 'anthropic'
