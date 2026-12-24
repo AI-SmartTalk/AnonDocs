@@ -9,10 +9,12 @@ import { readPdf } from '@aismarttalk/anondocs-core';
 const answer = JSON.stringify({ entities: [{ type: 'name', value: 'Zorblax' }] });
 const calls: { url: string; body: any; auth?: string }[] = [];
 let refuse = false;
+let slow = 0;
 const provider = http.createServer((req, res) => {
   let raw = '';
-  req.on('data', (c) => (raw += c)).on('end', () => {
+  req.on('data', (c) => (raw += c)).on('end', async () => {
     const body = JSON.parse(raw || '{}');
+    if (slow && raw.includes('LENT')) await new Promise((ok) => setTimeout(ok, slow));
     calls.push({ url: req.url!, body, auth: (req.headers.authorization ?? req.headers['x-api-key']) as string });
     if (refuse) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"bad key sk-secret"}}'); return; }
     res.writeHead(200, { 'Content-Type': req.url!.startsWith('/api/') ? 'application/x-ndjson' : 'application/json' });
@@ -29,7 +31,7 @@ before(async () => {
   const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   Object.assign(process.env, {
     DEFAULT_LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-openai', OPENAI_BASE_URL: `${url}/v1`, OPENAI_MODEL: 'gpt-4o-mini',
-    ANTHROPIC_API_KEY: 'test-anthropic', ANTHROPIC_BASE_URL: url, OLLAMA_BASE_URL: url, RATE_LIMIT_PER_MINUTE: '1000', PORT: '0',
+    ANTHROPIC_API_KEY: 'test-anthropic', ANTHROPIC_BASE_URL: url, OLLAMA_BASE_URL: url, RATE_LIMIT_PER_MINUTE: '1000', LLM_TIMEOUT_MS: '2000', PORT: '0',
   });
   const { server } = await import('../src/index');
   const { documentService } = await import('../src/services/document.service');
@@ -92,11 +94,35 @@ test('TXT, refusals and errors', async () => {
   assert.equal(txt.downloadUrl, undefined);
   assert.equal((await post('/api/anonymize', {})).status, 400);
   assert.equal((await post('/api/anonymize', { text, provider: 'x' })).status, 400);
-  assert.equal((await upload('/api/document', 'x', 'x.exe', 'application/octet-stream')).status, 500);
+  assert.equal((await upload('/api/document', 'x', 'x.exe', 'application/octet-stream')).status, 400);
+  assert.equal((await upload('/api/document', new Uint8Array(11 * 1024 * 1024), 'x.pdf', 'application/pdf')).status, 413);
+  assert.equal((await upload('/api/document', text, 'x.txt', 'application/octet-stream')).status, 200);
   assert.equal((await fetch(`${api}/api/document/download/..%2Fpackage.json`)).status, 404);
   const broken = await upload('/api/document', '%PDF-1.7 x', 'x.pdf', 'application/pdf');
   assert.equal(((await broken.json()) as any).message, 'This PDF could not be read.');
 });
+
+test('a slow answer for one document does not hold the others', async () => {
+  slow = 1500;
+  const order: string[] = [];
+  await Promise.all([
+    upload('/api/document', 'LENT Zorblax', 'a.txt', 'text/plain').then(() => order.push('slow')),
+    new Promise((ok) => setTimeout(ok, 200)).then(() => upload('/api/document', text, 'b.txt', 'text/plain')).then(() => order.push('fast')),
+  ]);
+  slow = 0;
+  assert.deepEqual(order, ['fast', 'slow']);
+});
+
+for (const provider of ['openai', 'anthropic', 'ollama'])
+  test(`${provider}: a call that hangs is tried once more, then reported`, async () => {
+    slow = 4000;
+    calls.length = 0;
+    const start = Date.now();
+    const r = await post('/api/anonymize', { text: 'LENT Zorblax', provider });
+    slow = 0;
+    assert.equal(r.status, 500);
+    assert.ok(Date.now() - start >= 3900 && Date.now() - start < 7000);
+  });
 
 test('a refused key shows in /health and never in the answer', async () => {
   refuse = true;

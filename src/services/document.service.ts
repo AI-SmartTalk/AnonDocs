@@ -31,23 +31,26 @@ export class DocumentService {
   private ocr?: Promise<Ocr>;
   private queue: Promise<unknown> = Promise.resolve();
 
-  /** One document at a time: pages are drawn in memory, and two large files together could exhaust a small server. */
-  anonymize(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
-    const run = this.queue.then(() => this.process(bytes, originalName, provider, progress));
+  /**
+   * One document read or drawn at a time: pages are drawn in memory, and two large files together could exhaust a small
+   * server. Nobody waits while a model is answering for someone else.
+   */
+  private alone<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
     this.queue = run.catch(() => undefined);
     return run;
   }
 
   /** Reads, redacts, then attacks the copy. DOCX keep their formatting; PDFs are flattened, so nothing remains under the boxes. */
-  private async process(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
+  async anonymize(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
     const ocr = config.ocr && ['pdf', 'docx', 'image'].includes(sniff(bytes, originalName) ?? '') ? await this.reader() : null;
     const options = { fileName: originalName, ocr, maxPages: config.maxPages, imageCheck: 'needed' as const };
     try {
-      const source = await read(bytes, options);
+      const source = await this.alone(() => read(bytes, options));
       if (!source.text.trim()) throw new ClientSafeError('Could not extract text from document');
       const { response, rules } = await anonymizationService.process(source.text, provider, progress);
       if (source.format === 'text') return { ...response, warnings: source.warnings, leaks: [] };
-      const copy = await redact(bytes, rules, options);
+      const copy = await this.alone(() => redact(bytes, rules, options));
       const filename = `anonymized-${randomUUID()}.${copy.extension}`;
       await fs.promises.mkdir(DOWNLOADS, { recursive: true });
       await fs.promises.writeFile(path.join(DOWNLOADS, filename), copy.bytes, { mode: 0o600 });

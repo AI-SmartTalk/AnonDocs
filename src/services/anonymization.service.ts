@@ -47,7 +47,7 @@ const FIELDS: Partial<Record<EntityKind, [keyof PiiDetected, string]>> = {
 };
 const field = (kind: EntityKind) => FIELDS[kind] ?? (['other', 'OTHER'] as [keyof PiiDetected, string]);
 
-const PARALLEL = 4;
+const PARALLEL = 8;
 
 /**
  * Overlapping windows given to the model. They only serve to find excerpts: redaction is applied to the original text,
