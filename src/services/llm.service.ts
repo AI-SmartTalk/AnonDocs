@@ -62,6 +62,7 @@ export class LLMService {
           apiKey: config.llm.anthropic.apiKey,
           model: config.llm.anthropic.model,
           temperature: config.llm.anthropic.temperature,
+          clientOptions: { timeout: config.llm.timeoutMs },
         })
       );
       console.log(`✓ Anthropic initialized: ${config.llm.anthropic.model}`);
