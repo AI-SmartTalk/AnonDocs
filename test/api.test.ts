@@ -27,6 +27,11 @@ test('keeps the response contract and every other word', async () => {
   assert.ok(r.replacements.some((x) => x.original === 'Zorblax' && x.anonymized === '[NAME]'));
 });
 
+test('replacements list every spelling that was replaced, longest first', async () => {
+  const { replacements } = await anonymizationService.anonymizeText('M. Dupont est venu avec Jean Dupont.');
+  assert.deepEqual(replacements, [{ original: 'Jean Dupont', anonymized: '[NAME]' }, { original: 'Dupont', anonymized: '[NAME]' }]);
+});
+
 test('a PDF comes back as a clean PDF', async () => {
   const d = await PDFDocument.create();
   d.addPage().drawText('Rapport de Zorblax, 06 12 34 56 78, suite', { x: 40, y: 500, size: 12, font: await d.embedFont(StandardFonts.Helvetica) });

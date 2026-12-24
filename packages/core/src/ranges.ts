@@ -9,7 +9,7 @@ import type { Range, Rule } from './types.js';
 export function redactionRanges(input: string | Folded, rules: Rule[]): Range[] {
   const f = typeof input === 'string' ? fold(input) : input;
   const all: (Range & { action: Rule['action'] })[] = [];
-  for (const r of rules) for (const v of [r.value, ...r.aliases]) for (const o of occurrences(f, r.kind, v)) all.push({ ...o, label: r.label, action: r.action });
+  for (const r of rules) for (const v of [r.value, ...r.aliases]) for (const o of occurrences(f, r.kind, v, r.words)) all.push({ ...o, label: r.label, action: r.action });
   all.sort((a, b) => (b.end - b.start) - (a.end - a.start) || (a.action === 'redact' ? -1 : 1));
   const taken: typeof all = [], index = new Spans<(typeof all)[number]>();
   for (const o of all) {

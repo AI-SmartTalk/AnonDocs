@@ -7,10 +7,11 @@ export type Confidence = 'certain' | 'probable' | 'possible';
 export type Finding = { kind: EntityKind; value: string; start: number; end: number; confidence: Confidence; source: string };
 
 /** Une donnée personnelle, regroupant toutes ses écritures (aliases) dans l'ensemble d'un dossier. */
-export type Entity = { kind: EntityKind; value: string; aliases: string[]; confidence: Confidence; source: string };
+export type Entity = { kind: EntityKind; value: string; aliases: string[]; confidence: Confidence; source: string;
+  /** Écritures qui sont aussi des mots courants (« Petit », « Grant ») : reconnues avec une majuscule ou après une civilité. */ words?: string[] };
 
 /** Règle d'export : masquer (avec cette étiquette) ou conserver volontairement. */
-export type Rule = { kind: EntityKind; value: string; aliases: string[]; action: 'redact' | 'keep'; label: string };
+export type Rule = { kind: EntityKind; value: string; aliases: string[]; action: 'redact' | 'keep'; label: string; /** Voir Entity.words. Absent : toute casse est masquée. */ words?: string[] };
 
 export type Range = { start: number; end: number; label: string };
 export type Leak = { kind: EntityKind; label: string; where: string; reason: 'value' | 'pattern'; /** Donnée trouvée par le contrôle et que personne n'a examinée : à soumettre, à ne pas journaliser. */ value?: string };

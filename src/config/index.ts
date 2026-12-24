@@ -17,6 +17,8 @@ export const config = {
   },
   // Local reading of scans (Tesseract, French model shipped with the package).
   ocr: process.env.OCR_ENABLED !== 'false',
+  // Longest PDF accepted: every page is drawn, and the caller waits for the answer.
+  maxPages: parseInt(process.env.MAX_PAGES || '100', 10),
   llm: {
     // OpenAI or OpenAI-compatible APIs (LocalAI, LM Studio, etc.)
     openai:

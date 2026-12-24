@@ -404,7 +404,8 @@ with open('document.pdf', 'rb') as f:
 | `CHUNK_OVERLAP`          | `200`    | Overlap between chunks (minimum 200)                 |
 | `ENABLE_PARALLEL_CHUNKS` | `false`  | Process 4 chunks at a time                           |
 | `DOWNLOAD_TTL_MINUTES`   | `60`     | Lifetime of a redacted copy on disk                  |
-| `OCR_ENABLED`            | `true`   | Read scanned pages locally (French)                  |
+| `OCR_ENABLED`            | `true`   | Read scanned pages locally (French); plan 1 GB of RAM |
+| `MAX_PAGES`              | `100`    | Longest PDF accepted                                 |
 
 ## Performance
 

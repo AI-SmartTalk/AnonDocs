@@ -1,5 +1,5 @@
-import { NOT_NAMES } from './names.js';
-import { classify } from './lexicon.js';
+import { FOREIGN, NOT_NAMES } from './names.js';
+import { classify, foreigner, plain } from './lexicon.js';
 import { CAP, GAP, NAME, PARTICLE, findPeople } from './people.js';
 import { Spans } from './spans.js';
 import { compact, fold, foldText, occurrences } from './text.js';
@@ -38,8 +38,12 @@ const nameCheck = (base: Confidence) => (v: string): Confidence | null => {
   return words.every((w) => NOT_NAMES.has(w)) || compact(v).length < 2 ? null : base;
 };
 
+/** « 2 cours de français », « 5 square meters » : ces mots ne font une adresse qu'avec un nom propre ou un code postal. */
+const LOOSE_WAY = /^\d+\D{0,10}?\s(?:place|chemin|route|quai|cours|square|passage|sentier|résidence)\s+(.*)$/isu;
+const street = (v: string): Confidence => { const m = LOOSE_WAY.exec(v); return !m || /\d{5}/.test(v) || new RegExp(String.raw`^${PARTICLE}{0,3}(?:l['’])?\p{Lu}`, 'u').test(m[1]) ? 'certain' : 'possible'; };
+
 const RULES: Rx[] = [
-  { kind: 'email', source: 'format', re: /[\p{L}\p{N}._%+'-]+@[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}])?\.\p{L}{2,24}/gu, check: () => 'certain' },
+  { kind: 'email', source: 'format', re: /[\p{L}\p{N}._%+'-]{1,64}@[\p{L}\p{N}](?:[\p{L}\p{N}.-]{0,250}[\p{L}\p{N}])?\.\p{L}{2,24}/gu, check: () => 'certain' },
   { kind: 'iban', source: 'clé de contrôle', re: /(?<![\p{L}\p{N}])[A-Z]{2}\d{2}(?:[ \u00a0]?[A-Z0-9]){11,30}/gu, trim: trimIban, check: (v) => (ibanValid(v) ? 'certain' : /^(?:FR|BE|LU|DE|CH|ES|IT|NL|PT|GB|IE|MC)/.test(v) ? 'probable' : null) },
   { kind: 'nir', source: 'clé de contrôle', re: /(?<!\d)[1-478][ .\u00a0]?\d{2}[ .\u00a0]?(?:0[1-9]|1[0-2]|[2-9]\d)[ .\u00a0]?(?:\d{2}|2[AB])[ .\u00a0]?\d{3}[ .\u00a0]?\d{3}(?:[ .\u00a0/]?\d{2})?(?!\d)/gu, check: (v) => { const n = v.replace(/\D/g, '').length; return nirValid(v) ? 'certain' : n >= 14 ? 'probable' : null; } },
   { kind: 'siret', source: 'clé de contrôle', re: /(?<!\d)\d{3}[ \u00a0]?\d{3}[ \u00a0]?\d{3}[ \u00a0]?\d{5}(?!\d)/gu, check: (v) => (luhn(v.replace(/\D/g, '')) ? 'probable' : null) },
@@ -48,12 +52,12 @@ const RULES: Rx[] = [
   { kind: 'phone', source: 'format', re: /(?<![\d+])(?:(?:\+|00)33[ .\u00a0-]?(?:\(0\)[ .\u00a0-]?)?|0)[1-9](?:[ .\u00a0-]?\d{2}){4}(?!\d)/gu, check: () => 'certain' },
   { kind: 'phone', source: 'format', re: /(?<![\d+])\+(?!33)\d{1,3}(?:[ .\u00a0()-]{0,2}\d){7,12}(?!\d)/gu, check: () => 'probable' },
   { kind: 'birthdate', source: 'mention de naissance', re: new RegExp(String.raw`(?:n[ée]+(?:\(?e\)?)?\s+le|date\s+de\s+naissance|naissance)\s*:?\s*(${DATE})`, 'giu'), group: 1, check: () => 'certain' },
-  { kind: 'address', source: 'format', re: new RegExp(String.raw`(?<!\d)\d{1,4}(?:\s?(?:bis|ter|quater|[A-D]))?,?\s+${WAY}\s+[^\n,;:.()]{2,60}(?:[,\s-]*\d{5}\s+\p{Lu}[\p{L}'’-]+(?:[ -]\p{Lu}[\p{L}'’-]+){0,4}(?:\s+cedex(?:\s+\d{1,2})?)?)?`, 'giu'), check: () => 'certain' },
+  { kind: 'address', source: 'format', re: new RegExp(String.raw`(?<!\d)\d{1,4}(?:\s?(?:bis|ter|quater|[A-D]))?,?\s+${WAY}\s+[^\n,;:.()]{2,60}(?:[,\s-]*\d{5}\s+\p{Lu}[\p{L}'’-]+(?:[ -]\p{Lu}[\p{L}'’-]+){0,4}(?:\s+cedex(?:\s+\d{1,2})?)?)?`, 'giu'), check: street },
   { kind: 'plate', source: 'format', re: /(?<![\p{L}\p{N}])[A-HJ-NP-TV-Z]{2}[ -]\d{3}[ -][A-HJ-NP-TV-Z]{2}(?![\p{L}\p{N}])/gu, check: () => 'probable' },
   { kind: 'ip', source: 'format', re: /(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])/gu, check: () => 'possible' },
-  { kind: 'person', source: 'civilité', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?:M\.|MM\.|Mr\.?|Mme\.?|Mlle\.?|Monsieur|Madame|Mademoiselle|Ma[iî]tre|Me|Dr\.?|Docteur|Pr\.?|Professeur)${GAP}((?!l[ae][ \u00a0])${PARTICLE}{0,3}${NAME})`, 'gu'), group: 1, check: nameCheck('certain') },
+  { kind: 'person', source: 'civilité', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?:M\.|MM\.|Mr\.?|Mrs\.?|Ms\.?|Miss|Mme\.?|Mlle\.?|Monsieur|Madame|Mademoiselle|Ma[iî]tre|Me|Dr\.?|Docteur|Pr\.?|Professeur)${GAP}((?!l[ae][ \u00a0])${PARTICLE}{0,3}${NAME})`, 'gu'), group: 1, check: nameCheck('certain') },
   { kind: 'person', source: 'en-tête de message', re: new RegExp(String.raw`(?:^|\n|[;,])[ \t]*(?:(?:De|From|À|A|To|Cc|Cci|Bcc|Expéditeur|Destinataires?)[ \t]*:[ \t]*)?["']?(${NAME}|\p{Lu}[\p{L}'’-]+,[ ]*${CAP})["']?[ \t]*[<\[(][^\s<>@]+@`, 'gu'), group: 1, check: nameCheck('certain') },
-  { kind: 'person', source: 'libellé', re: new RegExp(String.raw`(?:^|\n)[ \t]*(?:Nom(?:[ \t]+et[ \t]+prénoms?)?|Prénoms?|Prénom[ \t]+et[ \t]+nom|Signataire|Salariée?|Manager|Responsable|Contact|Rédacteur|Témoin|De|À|Cc|From|To)[ \t]*:[ \t]*(${NAME})[ \t]*(?=\n|$|[,;(<])`, 'gu'), group: 1, check: nameCheck('probable') },
+  { kind: 'person', source: 'libellé', re: new RegExp(String.raw`(?:^|\n)[ \t]*(?:Nom(?:[ \t]+et[ \t]+prénoms?)?|Prénoms?|Prénom[ \t]+et[ \t]+nom|Signataire|Salariée?|Manager|Responsable|Contact|Rédacteur|Témoin|De|À|Cc|From|To)[ \t]*:[ \t]*(${NAME})[ \t]*(?=\n|$|[,;(<])`, 'gu'), group: 1, check: (v) => nameCheck(plain(v) ? 'possible' : 'probable')(v) },
 ];
 
 function trimIban(v: string) {
@@ -63,8 +67,11 @@ function trimIban(v: string) {
   return /^FR/.test(v) ? v.match(/^(?:[ \u00a0]?[A-Z0-9]){1,27}/u)![0].trimEnd() : v.trimEnd();
 }
 
-export function detect(text: string): Finding[] {
-  const out: Finding[] = [];
+/** Suites sans fin (blancs, caractères collés) : neutralisées sans changer les positions, sinon une seule fige la détection. */
+const calm = (text: string) => text.replace(/\s{41,}/g, (s) => `${s.slice(0, 20)}${'\u0001'.repeat(s.length - 40)}${s.slice(-20)}`).replace(/[^\s\u0001]{401,}/g, (s) => `${s.slice(0, 200)}${'\u0001'.repeat(s.length - 400)}${s.slice(-200)}`);
+
+export function detect(input: string): Finding[] {
+  const text = calm(input), out: Finding[] = [];
   for (const r of RULES) for (const m of text.matchAll(r.re)) {
     let value = r.group ? m[r.group] : m[0];
     let start = r.group ? m.index + m[0].indexOf(value, r.kind === 'person' ? 0 : Math.max(0, m[0].length - value.length - 1)) : m.index;
@@ -123,6 +130,16 @@ export function personAliases(value: string): string[] {
   return [...out];
 }
 
+/** Nom collé à une particule (« Müllers », « وأحمد ») : c'est le mot entier qu'il faut masquer. */
+function whole(text: string, value: string) {
+  const f = fold(text), v = foldText(value), at = v.length > 2 ? f.text.indexOf(v) : -1;
+  if (at < 0) return null;
+  let a = at, b = at + v.length;
+  while (a > 0 && /\p{L}/u.test(f.text[a - 1])) a--;
+  while (b < f.text.length && /\p{L}/u.test(f.text[b])) b++;
+  return at - a > 4 || b - at - v.length > 4 ? null : text.slice(f.map[a], f.end[b - 1]);
+}
+
 /**
  * Regroupe les détections de tous les textes d'un dossier. Une même personne écrite « Jean Dupont », « DUPONT Jean »
  * ou « M. Dupont » devient une seule entité : une seule décision à prendre.
@@ -133,7 +150,8 @@ export async function analyse(texts: string[], options: { detectors?: Detector[]
     found.push(...detect(t));
     for (const d of options.detectors ?? []) for (const x of await d(t)) {
       // Un modèle peut inventer : on n'accepte que ce qui figure vraiment dans le texte.
-      if (x.value.trim().length >= 2 && occurrences(t, x.kind, x.value).length) found.push({ kind: x.kind, value: x.value.trim(), confidence: x.confidence ?? 'possible', source: 'modèle local' });
+      const value = occurrences(t, x.kind, x.value).length ? x.value.trim() : whole(t, x.value.trim());
+      if (value && value.length >= 2) found.push({ kind: x.kind, value, confidence: x.confidence ?? 'possible', source: 'modèle local' });
     }
   }
   // prenom.nom@… révèle un nom : retenu seulement s'il est écrit quelque part.
@@ -173,6 +191,12 @@ export async function analyse(texts: string[], options: { detectors?: Detector[]
     add((same ?? w).join('|'), p);
   }
   for (const g of groups.values()) g.aliases = [...new Set([...g.aliases, ...personAliases(g.value)])];
+  // Écrit tel quel en minuscules et désigné comme un nom : ce n'est pas le mot courant.
+  const lower = new Set([...best.keys()].filter((v) => v === v.toLowerCase()).map(foldText)), abroad = texts.some((t) => foreigner(t)(0));
+  for (const g of groups.values()) {
+    const words = [foldText(g.value), ...g.aliases].filter((v) => /^\p{L}+$/u.test(v) && !lower.has(v) && (abroad || FOREIGN.has(v) || classify(v).word));
+    if (words.length) g.words = words;
+  }
   // Une écriture qui peut désigner deux personnes (« Mme Martin » : Alice ou Anne ?) n'appartient à aucune : c'est une question à part.
   const people = [...groups.values()], owners = new Map<string, number>();
   for (const g of people) for (const v of new Set([foldText(g.value), ...g.aliases])) owners.set(v, (owners.get(v) ?? 0) + 1);

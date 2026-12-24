@@ -65,7 +65,7 @@ export async function read(bytes: Uint8Array, options: { fileName?: string; ocr?
 export type RedactResult = { bytes: Uint8Array; mediaType: string; extension: 'pdf' | 'docx' | 'xlsx' | 'txt'; count: number; warnings: Warning[]; leaks: Leak[] };
 
 /** Caviarde un document puis attaque le résultat. Un e-mail et une image ressortent en PDF. */
-export async function redact(bytes: Uint8Array, rules: Rule[], options: { fileName?: string; ocr?: Ocr | null; dpi?: number; maxPages?: number } = {}): Promise<RedactResult> {
+export async function redact(bytes: Uint8Array, rules: Rule[], options: { fileName?: string; ocr?: Ocr | null; dpi?: number; maxPages?: number; /** `needed` : le contrôle par image ne relit que les pages lues ainsi. Bien plus rapide sur un PDF né numérique. */ imageCheck?: 'all' | 'needed' } = {}): Promise<RedactResult> {
   const format = sniff(bytes, options.fileName);
   if (!format) throw new DocumentError('UNSUPPORTED');
   if (format === 'text') {
@@ -86,10 +86,10 @@ export async function redact(bytes: Uint8Array, rules: Rule[], options: { fileNa
   // L'e-mail est masqué dans le texte, avant la mise en page : un nom coupé en fin de ligne ne peut pas échapper.
   let count = 0;
   if (format === 'email') { const m = await readEmail(bytes), r = redactText(m.text, rules); source = await textToPdf(r.text); extra = m.warnings; count = r.count; }
-  const r = await redactPdf(source, rules, { ...options, probe: !!options.ocr });
+  const r = await redactPdf(source, rules, { ...options, probe: options.ocr ? (options.imageCheck === 'needed' ? 'ocr' : true) : false });
   // Contre-lecture : la couche de texte, et l'image elle-même quand la lecture optique est disponible.
-  const checks = [await readPdf(r.bytes)];
-  if (r.probe) checks.push(await readPdf(r.probe, { ocr: options.ocr }));
-  const leaks = findLeaks(checks.flatMap((c) => c.pages.flatMap((p, i) => [{ where: `page ${i + 1}`, text: p.text }, ...(i ? [{ where: `pages ${i} et ${i + 1}`, text: `${c.pages[i - 1].text.trimEnd().slice(-SEAM)}\n${p.text.trimStart().slice(0, SEAM)}` }] : [])])), rules);
+  const checks = [{ pages: (await readPdf(r.bytes, { maxPages: options.maxPages })).pages.map((p, i) => ({ n: i + 1, text: p.text })) }];
+  if (r.probe) checks.push({ pages: (await readPdf(r.probe, { ocr: options.ocr, maxPages: options.maxPages })).pages.map((p, i) => ({ n: r.probed[i], text: p.text })) });
+  const leaks = findLeaks(checks.flatMap(({ pages }) => pages.flatMap((p, i) => { const before = pages[i - 1]; return [{ where: `page ${p.n}`, text: p.text }, ...(before?.n === p.n - 1 ? [{ where: `pages ${before.n} et ${p.n}`, text: `${before.text.trimEnd().slice(-SEAM)}\n${p.text.trimStart().slice(0, SEAM)}` }] : [])]; })), rules);
   return { bytes: r.bytes, mediaType: MEDIA.pdf, extension: 'pdf', count: count + r.count, warnings: [...extra, ...r.warnings], leaks };
 }

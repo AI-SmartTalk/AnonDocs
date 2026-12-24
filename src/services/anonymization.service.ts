@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { analyse, redactText } from '@aismarttalk/anondocs-core';
+import { analyse, redactionRanges, redactText } from '@aismarttalk/anondocs-core';
 import type { Entity, EntityKind, Rule } from '@aismarttalk/anondocs-core';
 import { config } from '../config';
 import { llmService, LLMProvider } from './llm.service';
@@ -72,7 +72,7 @@ export const toRules = (entities: Entity[]): Rule[] =>
   entities
     // Nobody reviews an API call: mere guesses (an unknown capitalised word) are left alone.
     .filter((e) => e.confidence !== 'possible')
-    .map((e) => ({ kind: e.kind, value: e.value, aliases: e.aliases, action: 'redact', label: field(e.kind)[1] }));
+    .map((e) => ({ kind: e.kind, value: e.value, aliases: e.aliases, words: e.words, action: 'redact', label: field(e.kind)[1] }));
 
 export class AnonymizationService {
   /** Personal data of a text: verifiable formats first, then the names and places the model points at. */
@@ -109,13 +109,15 @@ export class AnonymizationService {
     const { rules, chunks } = await this.findRules(text, provider, progress);
     const piiDetected: PiiDetected = { names: [], addresses: [], emails: [], phoneNumbers: [], dates: [], organizations: [], other: [] };
     for (const r of rules) piiDetected[field(r.kind)[0]].push(r.value);
+    // Every spelling actually replaced, longest first, so that a caller can apply the list in order.
+    const replaced = new Map(redactionRanges(text, rules).map((r) => [text.slice(r.start, r.end), `[${r.label}]`]));
     const processingTimeMs = Math.max(1, Date.now() - started);
     return {
       rules,
       response: {
         anonymizedText: redactText(text, rules).text,
         piiDetected,
-        replacements: rules.map((r) => ({ original: r.value, anonymized: `[${r.label}]` })),
+        replacements: [...replaced].sort((a, b) => b[0].length - a[0].length).map(([original, anonymized]) => ({ original, anonymized })),
         chunksProcessed: chunks,
         wordsPerMinute: Math.round(text.split(/\s+/).filter(Boolean).length / (processingTimeMs / 60000)),
         processingTimeMs,

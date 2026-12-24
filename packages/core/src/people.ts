@@ -1,4 +1,5 @@
-import { classify, type WordClass } from './lexicon.js';
+import { classify, foreigner, plain, type WordClass } from './lexicon.js';
+import { FOREIGN } from './names.js';
 import { foldText } from './text.js';
 import type { Confidence, Finding } from './types.js';
 
@@ -22,11 +23,13 @@ const isBrand = (s: string) => !isCaps(s) && /\p{Ll}\p{Lu}/u.test(s.replace(/^(?
 
 /** Noms de personnes sans indice explicite (civilité, libellé…). Un nom sûr est « probable », un doute est une question. */
 export function findPeople(text: string): Finding[] {
-  const out: Finding[] = [];
-  const push = (start: number, end: number, confidence: Confidence, source: string) => { if (end > start) out.push({ kind: 'person', value: text.slice(start, end), start, end, confidence, source }); };
+  const out: Finding[] = [], foreign = foreigner(text);
+  // Le lexique est français : dans une autre langue, un mot seul n'est plus qu'une question.
+  const push = (start: number, end: number, confidence: Confidence, source: string) => { if (end > start) { const value = text.slice(start, end); out.push({ kind: 'person', value, start, end, confidence: !/\s/.test(value) && foreign(start) ? 'possible' : confidence, source }); } };
   const run = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])${CAP}(?:${GAP}${PARTICLE}{0,3}${CAP})*(?![\p{L}\p{N}@])`, 'gu');
+  const known = (w: string, at: number) => { const c = classify(w); return FOREIGN.has(c.folded) && foreign(at) ? { ...c, never: true } : c; };
   for (const m of text.matchAll(run)) {
-    const toks: Tok[] = [...m[0].matchAll(/d['’](?=\p{Lu})|[^\s]+/gu)].map((w) => ({ raw: w[0], start: m.index + w.index, end: m.index + w.index + w[0].length, link: LINKS.has(foldText(w[0])) && /^\p{Ll}/u.test(w[0]), c: classify(w[0]) }));
+    const toks: Tok[] = [...m[0].matchAll(/d['’](?=\p{Lu})|[^\s]+/gu)].map((w) => ({ raw: w[0], start: m.index + w.index, end: m.index + w.index + w[0].length, link: LINKS.has(foldText(w[0])) && /^\p{Ll}/u.test(w[0]), c: known(w[0], m.index) }));
     // Découpe aux mots qui ne peuvent pas faire partie d'un nom ; le mot qui suit un prénom est gardé (« Capucine Page »).
     let seg: Tok[] = [];
     const flush = () => { while (seg.length && seg[seg.length - 1].link) seg.pop(); while (seg.length && seg[0].link) seg.shift(); if (seg.length) judge(seg); seg = []; };
@@ -76,12 +79,12 @@ export function findPeople(text: string): Finding[] {
     if ((c.last || c.first) && !opens && !caps && !DETERMINERS.test(before) && !c.town) push(start, end, 'possible', 'mot capitalisé');
   }
 
-  const rule = (re: RegExp, confidence: Confidence, source: string, ok: (v: string) => boolean = () => true) => {
-    for (const m of text.matchAll(re)) { const at = m.index + m[0].lastIndexOf(m[1]); if (!m[1].split(/\s+/).every((w) => classify(w).never) && ok(m[1])) push(at, at + m[1].length, confidence, source); }
+  const rule = (re: RegExp, sure: Confidence, source: string, ok: (v: string) => boolean = () => true) => {
+    for (const m of text.matchAll(re)) { const at = m.index + m[0].lastIndexOf(m[1]); if (!m[1].split(/\s+/).every((w) => classify(w).never) && ok(m[1])) push(at, at + m[1].length, plain(m[1]) ? 'possible' : sure, source); }
   };
   // J. Dupont, J.-P. Le Guen. « L. 1232-1 » et « C. trav. » ne sont pas suivis d'un nom capitalisé.
   rule(new RegExp(String.raw`(?<![\p{L}\p{N}.])(\p{Lu}[\p{Ll}]?\.(?:[ \u00a0]?-?\p{Lu}\.)*[ \u00a0]*${PARTICLE}{0,3}${CAP}(?:${GAP}${PARTICLE}{0,3}${CAP}){0,2})`, 'gu'), 'probable', 'initiale', (v) => !/^(?:M|MM|Mr|Dr|Pr|Me)\./.test(v) && !/^\p{Lu}\.[ \u00a0]*(?:Code|Article|Annexe|Section|Chapitre|Titre|Partie|Point)\b/u.test(v));
-  rule(new RegExp(String.raw`(?:^|\n|[.!?][ ])[ \t]*(?:Bonjour|Bonsoir|Salut|Hello|Coucou|Ch[eè]re?s?|Merci|Hey|Re)[ ,]+(${NAME})(?=[ \t]*(?:[,!.\n]|$))`, 'gu'), 'probable', 'salutation');
+  rule(new RegExp(String.raw`(?:^|\n|[.!?][ ])[ \t]*(?:Bonjour|Bonsoir|Salut|Hello|Hi|Dear|Coucou|Ch[eè]re?s?|Merci|Hey|Re)[ ,]+(${NAME})(?=[ \t]*(?:[,!.\n]|$))`, 'gu'), 'probable', 'salutation');
   // Signature : la ligne qui suit la formule de politesse.
   rule(new RegExp(String.raw`(?:^|\n)[^\n]{0,40}(?:[Cc]ordialement|[Ss]alutations|[Bb]ien à (?:vous|toi)|[Mm]erci(?: d['’]avance| par avance)?|[Bb]onne (?:journée|soirée|réception)|[Àà] (?:bientôt|demain|plus)|[Bb]ises|A\+)[ ,.!]*\n+[ \t]*(${PARTICLE}{0,3}${NAME})[ \t]*(?=\n|$)`, 'gu'), 'probable', 'signature');
   // « Absents : Fontaine, de Kerdrel et Berger. », « Validé par Rivière » : l'intitulé dit qu'il s'agit de personnes, même si le nom est un mot.
@@ -105,14 +108,14 @@ export function findPeople(text: string): Finding[] {
     push(m.index, m.index + m[1].length, level, 'prénoms accolés'); push(s2, s2 + m[2].length, level, 'prénoms accolés');
   }
   // [14:32] Karim: … ou « 12/03/2026, 14:32 - Karim Benali : … »
-  rule(new RegExp(String.raw`(?:^|\n)[ \t]*\[?[\d/.,: h-]{4,24}\]?[ \t-]*(${NAME})[ \t]*:`, 'gu'), 'certain', 'auteur de message');
+  rule(new RegExp(String.raw`(?:^|\n)[ \t]*\[?(?=[\d/.,: h-]{0,18}(?:\d{1,2}[:h]\d{2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}))[\d/.,: h-]{4,24}\]?[ \t-]*(${NAME})[ \t]*:`, 'gu'), 'certain', 'auteur de message');
 
   // Messages écrits sans majuscules : « kelly kowalczyk est en retard », « demande à karim ».
   const low = /(?<![\p{L}\p{N}@._/'’-])(\p{Ll}[\p{Ll}'’-]{2,})(?![\p{L}\p{N}@_])/gu;
   const lows = [...text.matchAll(low)];
   for (let i = 0; i < lows.length; i++) {
     const m = lows[i], c = classify(m[1]);
-    if (!c.first || c.never || (c.word && !c.last)) continue;
+    if (!c.first || c.never || (c.word && !c.last) || (FOREIGN.has(c.folded) && foreign(m.index))) continue;
     const s = m.index, tail = new RegExp(String.raw`^[ \u00a0]+((?:${PARTICLE}){0,3}\p{Ll}[\p{Ll}'’-]+)`, 'u').exec(text.slice(s + m[1].length, s + m[1].length + 48));
     const next = tail ? classify(tail[1].split(/[ \u00a0]+/).at(-1)!) : null;
     const named = !!next && !next.never && ((next.last && !next.word) || (!next.word && !next.town) || (next.last && !c.word && /^[ \u00a0]+(?:est|a|n['’]|ne|m['’]|dit|sera|était|va|doit|veut|peut|,)/u.test(text.slice(s + m[1].length + tail![0].length))));
@@ -145,7 +148,7 @@ function columns(text: string): Finding[] {
         // « Page » est un vrai nom dès que le prénom est dans la colonne voisine ; seul, un mot de service est ignoré.
         if (!pair && v.split(/[ -]/).every((w) => classify(w).never)) continue;
         const end = pair ? cells[i + 1].at + cells[i + 1].v.length : s + v.length;
-        out.push({ kind: 'person', value: text.slice(s, end), start: s, end, confidence: 'certain', source: 'colonne du tableau' });
+        out.push({ kind: 'person', value: text.slice(s, end), start: s, end, confidence: kind === 'full' && !pair && plain(v) ? 'possible' : 'certain', source: 'colonne du tableau' });
         if (pair) i++;
       }
     }

@@ -4,6 +4,7 @@ import { createCanvas, GlobalFonts, loadImage, type Canvas } from '@napi-rs/canv
 import { PDFDocument, StandardFonts, TextRenderingMode, beginText, endText, setFontAndSize, setTextMatrix, setTextRenderingMode, showText, setCharacterSqueeze } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { Ocr } from './ocr.js';
+import { compact } from './text.js';
 import { redactionRanges } from './ranges.js';
 import type { Range, Rule, Warning } from './types.js';
 
@@ -14,7 +15,7 @@ let fontReady = false;
 const O = pdfjs.OPS as Record<string, number>;
 
 /** Un caractère peint sur la page, avec son cadre en points (origine en haut à gauche). */
-export type Glyph = { u: string; x0: number; y0: number; x1: number; y1: number; size: number; ocr?: boolean };
+export type Glyph = { u: string; x0: number; y0: number; x1: number; y1: number; size: number; ocr?: boolean; /** Lecture optique qui contredit le texte du fichier au même endroit. */ again?: boolean };
 export type PageText = { width: number; height: number; glyphs: Glyph[]; text: string; map: number[]; ocrUsed: boolean };
 export type PdfText = { pages: PageText[]; warnings: Warning[] };
 
@@ -41,12 +42,13 @@ export async function openPdf(bytes: Uint8Array, maxPages = 500) {
 type Doc = Awaited<ReturnType<typeof openPdf>>;
 type Page = Awaited<ReturnType<Doc['getPage']>>;
 
+const FILLS = new Set<number>([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
 /** Rejoue les instructions de texte de la page (annotations et champs compris) pour situer chaque caractère peint. */
 async function paintedGlyphs(page: Page) {
   const list = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.ENABLE });
   const base = matrix(page.getViewport({ scale: 1 }).transform);
   const glyphs: Glyph[] = [];
-  let images = 0;
+  let images = 0, shapes = 0;
   type State = { ctm: M; font: string; size: number; dir: number; char: number; word: number; h: number; lead: number; rise: number };
   let s: State = { ctm: base, font: '', size: 0, dir: 1, char: 0, word: 0, h: 1, lead: 0, rise: 0 };
   const stack: State[] = [];
@@ -94,15 +96,21 @@ async function paintedGlyphs(page: Page) {
       case O.nextLineShowText: move(0, s.lead); show(a[0]); break;
       case O.nextLineSetSpacingShowText: s.word = a[0]; s.char = a[1]; move(0, s.lead); show(a[2]); break;
       default: if (fn === O.paintImageXObject || fn === O.paintInlineImageXObject || fn === O.paintImageXObjectRepeat || fn === O.paintImageMaskXObject || fn === O.paintInlineImageXObjectGroup) images++;
+      // Lettres converties en tracés : de petites formes pleines, hautes comme du texte.
+      else if (fn === O.constructPath && FILLS.has((a as unknown[])[0] as number)) {
+        const b = (a as unknown[])[2] as ArrayLike<number> | undefined;
+        if (b && b.length >= 4) { const h = Math.abs(b[3] - b[1]) * Math.hypot(s.ctm[2], s.ctm[3]), w = Math.abs(b[2] - b[0]) * Math.hypot(s.ctm[0], s.ctm[1]); if (h > 3 && h < 60 && w > 0.5 && w < 600) shapes++; }
+      }
     }
   });
-  return { glyphs, images };
+  // Quelques puces ou cases ne comptent pas.
+  return { glyphs, images: images || (shapes >= 8 ? 1 : 0) };
 }
 
 /** Lignes reconstruites géométriquement ; `map` relie chaque caractère du texte à son glyphe (-1 : espace ajouté). */
-function layout(glyphs: Glyph[]) {
+function layout(glyphs: Glyph[], again: boolean) {
   const seen = new Set<string>(), idx: number[] = [];
-  glyphs.forEach((g, i) => { if (!g.u.trim()) return; const k = `${g.u}|${Math.round(g.x0)}|${Math.round(g.y0)}`; if (!seen.has(k)) { seen.add(k); idx.push(i); } });
+  glyphs.forEach((g, i) => { if (!g.u.trim() || !!g.again !== again) return; const k = `${g.u}|${Math.round(g.x0)}|${Math.round(g.y0)}`; if (!seen.has(k)) { seen.add(k); idx.push(i); } });
   // Le texte pivoté (hauteur du cadre incohérente) est lu dans l'ordre du flux.
   const lines: { y: number; h: number; items: number[] }[] = [];
   for (const i of idx) {
@@ -152,6 +160,12 @@ async function raster(page: Page, dpi: number): Promise<{ canvas: Canvas; scale:
   return { canvas, scale };
 }
 
+/**
+ * Une page dessinée et ses pixels pèsent près de 20 Mo, que Node ne libère qu'en reprenant la main : sans cette pause,
+ * un PDF de 30 pages dépasse 500 Mo. Le serveur qui l'appelle peut aussi répondre entre deux pages.
+ */
+const release = (c: Canvas) => { c.width = c.height = 1; return new Promise<void>((next) => setImmediate(next)); };
+
 /** Faux gras : la même lettre peinte deux fois, à peine décalée, ne se lit qu'une fois (« DDuuppoonntt »). */
 function withoutDoubles(glyphs: Glyph[]) {
   const seen = new Map<string, Glyph[]>();
@@ -174,26 +188,34 @@ async function readPage(page: Page, n: number, ocr: Ocr | null, warnings: Warnin
     else {
       const { canvas, scale } = await raster(page, 200);
       const words = await ocr.words(canvas.toBuffer('image/png'));
+      await release(canvas);
       ocrUsed = true;
       for (const w of words.items) {
         const box = { x0: w.x0 / scale, y0: w.y0 / scale, x1: w.x1 / scale, y1: w.y1 / scale };
         const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
-        if (glyphs.some((g) => !g.ocr && g.u.trim() && cx >= g.x0 - 1 && cx <= g.x1 + 1 && cy >= g.y0 && cy <= g.y1)) continue;
+        let again = false;
+        if (glyphs.some((g) => !g.ocr && g.u.trim() && cx >= g.x0 - 1 && cx <= g.x1 + 1 && cy >= g.y0 && cy <= g.y1)) {
+          // Un copieur a pu glisser sous l'image un texte mal lu (« Jcan Dup0rit ») : si les deux lectures diffèrent, on garde les deux.
+          const under = glyphs.filter((g) => !g.ocr && g.u.trim() && (g.x0 + g.x1) / 2 >= box.x0 - 2 && (g.x0 + g.x1) / 2 <= box.x1 + 2 && (g.y0 + g.y1) / 2 >= box.y0 - 3 && (g.y0 + g.y1) / 2 <= box.y1 + 3).map((g) => g.u).join('');
+          if (compact(w.text).length < 2 || compact(under).includes(compact(w.text))) continue;
+          again = true;
+        }
         const letters = [...w.text], step = (box.x1 - box.x0) / letters.length;
-        letters.forEach((u, k) => glyphs.push({ u, x0: box.x0 + k * step, x1: box.x0 + (k + 1) * step, y0: box.y0, y1: box.y1, size: box.y1 - box.y0, ocr: true }));
-        glyphs.push({ u: ' ', x0: box.x1, x1: box.x1, y0: box.y0, y1: box.y1, size: box.y1 - box.y0, ocr: true });
+        letters.forEach((u, k) => glyphs.push({ u, x0: box.x0 + k * step, x1: box.x0 + (k + 1) * step, y0: box.y0, y1: box.y1, size: box.y1 - box.y0, ocr: true, again }));
+        glyphs.push({ u: ' ', x0: box.x1, x1: box.x1, y0: box.y0, y1: box.y1, size: box.y1 - box.y0, ocr: true, again });
       }
       if (words.items.length && words.confidence < 70) warnings.push({ code: 'OCR_LOW_CONFIDENCE', where: `page ${n}` });
     }
   }
-  return { width, height, glyphs, ...layout(glyphs), ocrUsed };
+  const first = layout(glyphs, false), second = glyphs.some((g) => g.again) ? layout(glyphs, true) : null;
+  return { width, height, glyphs, text: first.text + (second?.text ?? ''), map: [...first.map, ...(second?.map ?? [])], ocrUsed };
 }
 
 export async function readPdf(bytes: Uint8Array, options: { ocr?: Ocr | null; maxPages?: number } = {}): Promise<PdfText> {
   const doc = await openPdf(bytes, options.maxPages);
   const warnings: Warning[] = [], pages: PageText[] = [];
   try {
-    for (let n = 1; n <= doc.numPages; n++) { const page = await doc.getPage(n); pages.push(await readPage(page, n, options.ocr ?? null, warnings)); page.cleanup(); }
+    for (let n = 1; n <= doc.numPages; n++) { const page = await doc.getPage(n); pages.push(await readPage(page, n, options.ocr ?? null, warnings)); page.cleanup(); await new Promise((next) => setImmediate(next)); }
   } finally { await doc.loadingTask.destroy(); }
   return { pages, warnings };
 }
@@ -267,15 +289,16 @@ function mergeBoxes<B extends { x0: number; y0: number; x1: number; y1: number; 
   return out;
 }
 
-export async function redactPdf(bytes: Uint8Array, rules: Rule[], options: { ocr?: Ocr | null; dpi?: number; read?: PdfText; maxPages?: number; probe?: boolean } = {}) {
+export async function redactPdf(bytes: Uint8Array, rules: Rule[], options: { ocr?: Ocr | null; dpi?: number; read?: PdfText; maxPages?: number; /** `ocr` : prépare le contrôle par image des seules pages lues ainsi. */ probe?: boolean | 'ocr' } = {}) {
   if (!fontReady) { GlobalFonts.registerFromPath(`${ROOT}/standard_fonts/LiberationSans-Bold.ttf`, FONT); fontReady = true; }
   const read = options.read ?? await readPdf(bytes, options);
   const doc = await openPdf(bytes, options.maxPages);
   const out = await PDFDocument.create({ updateMetadata: false });
   // Même rendu, cadres vidés et sans étiquettes : c'est lui que la lecture optique contrôle, sinon elle relirait nos étiquettes.
-  const probe = options.probe ? await PDFDocument.create({ updateMetadata: false }) : null;
+  const probe = options.probe && (options.probe !== 'ocr' || read.pages.some((p) => p.ocrUsed)) ? await PDFDocument.create({ updateMetadata: false }) : null;
   const helv = await out.embedFont(StandardFonts.Helvetica);
   const seams = pageSeams(read.pages, rules);
+  const probed: number[] = [];
   let count = 0;
   try {
     for (let n = 1; n <= doc.numPages; n++) {
@@ -285,7 +308,8 @@ export async function redactPdf(bytes: Uint8Array, rules: Rule[], options: { ocr
       const { boxes: parts, hidden } = pageBoxes(p, rules, seams[n - 1]), boxes = mergeBoxes(parts), px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       count += boxes.length;
       const area = (b: (typeof boxes)[number]) => { const pad = 1.2 * scale; return { x: b.x0 * scale - pad, y: b.y0 * scale - pad / 2, w: (b.x1 - b.x0) * scale + 2 * pad, h: (b.y1 - b.y0) * scale + pad }; };
-      if (probe) {
+      if (probe && (options.probe !== 'ocr' || p.ocrUsed)) {
+        probed.push(n);
         ctx.fillStyle = '#fff';
         for (const b of boxes) { const { x, y, w, h } = area(b); ctx.fillRect(x, y, w, h); }
         probe.addPage([p.width, p.height]).drawImage(await probe.embedJpg(canvas.toBuffer('image/jpeg', 84)), { x: 0, y: 0, width: p.width, height: p.height });
@@ -316,16 +340,17 @@ export async function redactPdf(bytes: Uint8Array, rules: Rule[], options: { ocr
       };
       for (let i = 0; i < p.text.length; i++) {
         const gi = p.map[i];
-        if (gi < 0 || hidden.has(gi)) { flush(); continue; }
+        if (gi < 0 || hidden.has(gi) || p.glyphs[gi].again) { flush(); continue; }
         if (gi === p.map[i - 1]) continue;
         first ??= p.glyphs[gi]; last = p.glyphs[gi]; word += p.glyphs[gi].u; seen ||= p.glyphs[gi].ocr === true || !unseen(p.glyphs[gi], px, canvas.width, canvas.height, scale);
       }
       flush();
+      await release(canvas);
       page.cleanup();
     }
   } finally { await doc.loadingTask.destroy(); }
   out.setProducer('AnonDocs'); out.setCreator('AnonDocs');
-  return { bytes: await out.save(), probe: probe ? await probe.save() : null, count, warnings: read.warnings };
+  return { bytes: await out.save(), probe: probe ? await probe.save() : null, /** Page d'origine de chaque page de `probe`. */ probed, count, warnings: read.warnings };
 }
 
 /** Transforme une image en PDF d'une page, pour suivre le même chemin que les scans. */
@@ -335,10 +360,14 @@ export async function imageToPdf(bytes: Uint8Array) {
   const c = createCanvas(img.width, img.height), x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
   const doc = await PDFDocument.create({ updateMetadata: false }), jpg = await doc.embedJpg(c.toBuffer('image/jpeg', 92));
+  await release(c);
   const k = 842 / Math.max(img.width, img.height), page = doc.addPage([img.width * k, img.height * k]);
   page.drawImage(jpg, { x: 0, y: 0, width: img.width * k, height: img.height * k });
   return doc.save();
 }
+
+/** Remplace une image illisible. */
+export const blankImage = () => new Uint8Array(createCanvas(8, 8).toBuffer('image/png'));
 
 /** Texte d'une image isolée (illustration d'un Word). null : format non lisible (EMF, WMF, SVG…). */
 export async function readImage(bytes: Uint8Array, ocr: Ocr): Promise<PageText | null> {

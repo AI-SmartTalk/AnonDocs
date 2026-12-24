@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import path from 'path';
-import { DocumentError, Ocr, read, redact } from '@aismarttalk/anondocs-core';
+import { DocumentError, Ocr, read, redact, sniff } from '@aismarttalk/anondocs-core';
 import type { Leak, Warning } from '@aismarttalk/anondocs-core';
 import { config } from '../config';
 import { ClientSafeError } from '../utils/client-error';
@@ -29,16 +29,25 @@ export type DocumentResult = AnonymizeTextResponse & {
 
 export class DocumentService {
   private ocr?: Promise<Ocr>;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** One document at a time: pages are drawn in memory, and two large files together could exhaust a small server. */
+  anonymize(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
+    const run = this.queue.then(() => this.process(bytes, originalName, provider, progress));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
 
   /** Reads, redacts, then attacks the copy. DOCX keep their formatting; PDFs are flattened, so nothing remains under the boxes. */
-  async anonymize(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
-    const ocr = config.ocr ? await (this.ocr ??= Ocr.create()) : null;
+  private async process(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
+    const ocr = config.ocr && ['pdf', 'docx', 'image'].includes(sniff(bytes, originalName) ?? '') ? await this.reader() : null;
+    const options = { fileName: originalName, ocr, maxPages: config.maxPages, imageCheck: 'needed' as const };
     try {
-      const source = await read(bytes, { fileName: originalName, ocr });
+      const source = await read(bytes, options);
       if (!source.text.trim()) throw new ClientSafeError('Could not extract text from document');
       const { response, rules } = await anonymizationService.process(source.text, provider, progress);
       if (source.format === 'text') return { ...response, warnings: source.warnings, leaks: [] };
-      const copy = await redact(bytes, rules, { fileName: originalName, ocr });
+      const copy = await redact(bytes, rules, options);
       const filename = `anonymized-${randomUUID()}.${copy.extension}`;
       await fs.promises.mkdir(DOWNLOADS, { recursive: true });
       await fs.promises.writeFile(path.join(DOWNLOADS, filename), copy.bytes, { mode: 0o600 });
@@ -46,6 +55,17 @@ export class DocumentService {
     } catch (error) {
       if (error instanceof DocumentError) throw new ClientSafeError(MESSAGES[error.code] ?? 'Unsupported document.');
       throw error;
+    }
+  }
+
+  /** Without OCR the document is still handled, with a warning on what could not be read. A failed start is retried next time. */
+  private async reader(): Promise<Ocr | null> {
+    try {
+      return await (this.ocr ??= Ocr.create());
+    } catch (error) {
+      this.ocr = undefined;
+      console.error('OCR unavailable:', error instanceof Error ? error.message : error);
+      return null;
     }
   }
 
