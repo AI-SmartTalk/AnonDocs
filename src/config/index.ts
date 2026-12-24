@@ -11,6 +11,14 @@ export const config = {
     // Appels /api par IP et par minute : chaque appel coûte un appel LLM.
     rateLimitPerMinute: parseInt(process.env.RATE_LIMIT_PER_MINUTE || '30', 10),
   },
+  downloads: {
+    // Minutes during which a redacted copy can be downloaded.
+    ttlMinutes: parseInt(process.env.DOWNLOAD_TTL_MINUTES || '60', 10),
+  },
+  // Local reading of scans (Tesseract, French model shipped with the package).
+  ocr: process.env.OCR_ENABLED !== 'false',
+  // Longest PDF accepted: every page is drawn, and the caller waits for the answer.
+  maxPages: parseInt(process.env.MAX_PAGES || '100', 10),
   llm: {
     // OpenAI or OpenAI-compatible APIs (LocalAI, LM Studio, etc.)
     openai:

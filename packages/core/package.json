@@ -1,0 +1,54 @@
+{
+  "name": "@aismarttalk/anondocs-core",
+  "version": "0.1.0",
+  "description": "Moteur de caviardage de documents : détection vérifiable, PDF aplatis, Word nettoyés, contrôle des fuites. 100 % local.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./text": {
+      "types": "./dist/text.d.ts",
+      "default": "./dist/text.js"
+    }
+  },
+  "files": [
+    "dist",
+    "data",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AI-SmartTalk/AnonDocs.git",
+    "directory": "packages/core"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "bench": "node bench/recall.mjs --seuil 3 && node bench/recall.mjs 60 --controle --seuil 5"
+  },
+  "dependencies": {
+    "@kenjiuno/msgreader": "^1.29.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@tesseract.js-data/fra": "^1.0.0",
+    "fflate": "^0.8.4",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "postal-mime": "^4.3.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

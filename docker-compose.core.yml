@@ -22,7 +22,7 @@ services:
       retries: 6
       start_period: 15s
     restart: unless-stopped
-    mem_limit: "${MEM_LIMIT:-512m}"
+    mem_limit: "${MEM_LIMIT:-1g}"
     cpus: "${CPUS:-1.0}"
     pids_limit: 256
     stop_grace_period: 60s

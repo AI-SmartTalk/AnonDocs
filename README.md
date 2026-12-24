@@ -1,6 +1,6 @@
 # AnonDocs API
 
-A privacy-first API for anonymizing text and documents using **open source Large Language Models (LLMs)**. Automatically detects and redacts personally identifiable information (PII) from text, PDF, DOCX, and TXT files - **100% locally, no data sent to third parties**.
+A privacy-first API for anonymizing text and documents using **open source Large Language Models (LLMs)**. Automatically detects and redacts personally identifiable information (PII) from text, PDF, DOCX, and TXT files. With a local model, **no data is sent to third parties**.
 
 **Proudly made open source by [AI SmartTalk](https://aismarttalk.tech)**
 
@@ -9,16 +9,18 @@ A privacy-first API for anonymizing text and documents using **open source Large
 🔐 **GDPR Compliant** - Process sensitive data locally without sending it to external APIs  
 🆓 **100% Open Source** - Use free, open source LLMs via Ollama or compatible APIs  
 🏠 **Local Processing** - All anonymization happens on your infrastructure  
-🔒 **Zero Data Leakage** - No data stored, logged, or sent to third parties
+🔒 **Zero Data Leakage** - With a local model, nothing is sent to third parties; redacted copies are deleted after one hour
 
 ## Features
 
 - 🔒 **Smart PII Detection** - Automatically identifies names, emails, phone numbers, addresses, dates, organizations, and more
-- 📄 **Multiple Format Support** - Process plain text, PDF, DOCX, and TXT files
+- 📄 **Clean Copies** - Redacted DOCX (formatting kept, comments and metadata removed) and PDF (rebuilt: nothing left under the black boxes)
+- 🔎 **Leak Check** - Every copy is read again and searched for what should have disappeared
+- 🧩 **Reusable Engine** - [`@aismarttalk/anondocs-core`](./packages/core), usable without any LLM
 - 🚀 **Parallel Processing** - Optional chunk parallelization for faster processing
 - 📊 **Performance Metrics** - Track words per minute and processing time
 - 🤖 **Open Source LLMs** - Support for Ollama, vLLM, LM Studio, LocalAI, and any OpenAI-compatible API
-- 🔧 **Zero Database** - Stateless API with no persistence required
+- 🔧 **Zero Database** - No database required
 
 ## Quick Start
 
@@ -56,7 +58,7 @@ docker compose -f docker-compose.prod.yml up -d
 
 **Prerequisites:**
 
-- Node.js 18+
+- Node.js 22.13+
 - npm or yarn
 - An open source LLM running locally:
   - **Ollama** (recommended) - easiest setup
@@ -197,7 +199,13 @@ curl -X POST http://localhost:3000/api/document \
   -F "provider=ollama"
 ```
 
-**Response:** Same format as text anonymization endpoint
+**Response:** Same format as the text endpoint, plus:
+
+- `downloadUrl`, `filename`: redacted copy (DOCX and PDF), available for `DOWNLOAD_TTL_MINUTES`. Anyone with the link can download it.
+- `leaks`: personal data still readable in the copy. Empty when the check found nothing.
+- `warnings`: parts that need a human look, e.g. `EMBEDDED_IMAGES` (images inside a DOCX are not redacted).
+
+The LLM only points at exact excerpts of the text; it never rewrites your document. Detection can miss a rare name: review before sharing.
 
 ### 3. Health Check
 
@@ -393,8 +401,11 @@ with open('document.pdf', 'rb') as f:
 | `OPENAI_BASE_URL`        | -        | For vLLM, LM Studio, LocalAI, etc.                   |
 | `OPENAI_MODEL`           | -        | Model name for OpenAI-compatible API                 |
 | `CHUNK_SIZE`             | `1500`   | Characters per chunk                                 |
-| `CHUNK_OVERLAP`          | `0`      | Overlap between chunks                               |
-| `ENABLE_PARALLEL_CHUNKS` | `false`  | Process chunks in parallel (faster, more memory)     |
+| `CHUNK_OVERLAP`          | `200`    | Overlap between chunks (minimum 200)                 |
+| `ENABLE_PARALLEL_CHUNKS` | `false`  | Process 4 chunks at a time                           |
+| `DOWNLOAD_TTL_MINUTES`   | `60`     | Lifetime of a redacted copy on disk                  |
+| `OCR_ENABLED`            | `true`   | Read scanned pages locally (French); plan 1 GB of RAM |
+| `MAX_PAGES`              | `100`    | Longest PDF accepted                                 |
 
 ## Performance
 
@@ -435,9 +446,8 @@ src/
 │   └── document.routes.ts
 ├── services/           # Business logic
 │   ├── anonymization.service.ts
-│   ├── chunking.service.ts
-│   ├── llm.service.ts
-│   └── parser.service.ts
+│   ├── document.service.ts
+│   └── llm.service.ts
 └── index.ts            # Application entry point
 ```
 
@@ -447,15 +457,15 @@ src/
 
 ✅ **Data Never Leaves Your Infrastructure**
 
-- All LLM processing happens locally on your servers
-- No data sent to OpenAI, Anthropic, or any third-party APIs
+- With Ollama or a self-hosted OpenAI-compatible server, all processing happens on your servers
+- If you configure OpenAI or Anthropic, document text **is sent** to that provider
 - Perfect for handling sensitive personal data, medical records, legal documents
 
-✅ **Zero Data Retention**
+✅ **Short Retention**
 
-- Uploaded files are immediately deleted after processing
-- No data stored in databases
-- All processing happens in memory only
+- Uploaded files are deleted as soon as they are processed
+- Redacted copies are deleted after `DOWNLOAD_TTL_MINUTES` (one hour by default, checked every 5 minutes)
+- No database
 - No logging of sensitive content
 
 ✅ **Open Source & Auditable**

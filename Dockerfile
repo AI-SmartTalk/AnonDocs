@@ -1,11 +1,12 @@
 # Build stage
-FROM node:18-alpine AS builder
+FROM node:22-slim AS builder
 
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
 COPY tsconfig.json ./
+COPY packages ./packages
 
 # Install dependencies
 RUN npm ci
@@ -17,16 +18,19 @@ COPY src ./src
 RUN npm run build
 
 # Production stage
-FROM node:18-alpine
+FROM node:22-slim
 
 WORKDIR /app
 
 # Install production dependencies only
 COPY package*.json ./
-RUN npm ci --only=production && npm cache clean --force
+COPY packages/core/package.json ./packages/core/
+COPY packages/core/data ./packages/core/data
+RUN npm ci --omit=dev && npm cache clean --force
 
 # Copy built application from builder
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/packages/core/dist ./packages/core/dist
 
 # Create uploads and downloads directories
 RUN mkdir -p uploads downloads && chown -R node:node uploads downloads

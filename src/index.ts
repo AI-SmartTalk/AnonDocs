@@ -7,7 +7,7 @@ import { documentRouter } from './routes/document.routes';
 import { streamRouter } from './routes/stream.routes';
 import { errorHandler } from './middleware/error.middleware';
 import { config } from './config';
-import { docxFormatterService } from './services/docx-formatter.service';
+import { documentService } from './services/document.service';
 import { llmService } from './services/llm.service';
 import { providerHealthService } from './services/provider-health.service';
 
@@ -80,26 +80,26 @@ app.use('/api/stream', streamRouter);
 // Error handling
 app.use(errorHandler);
 
-// Cleanup old DOCX files on startup and periodically (every hour)
+// Redacted copies are short-lived: removed after DOWNLOAD_TTL_MINUTES (60 by default)
 const cleanupOldFiles = () => {
   try {
-    docxFormatterService.cleanupOldFiles(24); // Delete files older than 24 hours
-    console.log('Cleaned up old DOCX files');
+    documentService.cleanup(config.downloads.ttlMinutes);
   } catch (error) {
     console.error('Error cleaning up old files:', error);
   }
 };
 
 cleanupOldFiles(); // Run on startup
-const cleanupInterval = setInterval(cleanupOldFiles, 60 * 60 * 1000); // Every hour
+const cleanupInterval = setInterval(cleanupOldFiles, 5 * 60 * 1000); // Every 5 minutes
+cleanupInterval.unref(); // The HTTP server keeps the process alive, not this timer
 
-app.listen(port, () => {
+export const server = app.listen(port, () => {
   console.log(`AnonDocs API running on port ${port}`);
   console.log(`POST /api/anonymize - Anonymize text`);
   console.log(`POST /api/document - Anonymize document`);
-  console.log(`  - DOCX: Returns download URL (formatting preserved)`);
-  console.log(`  - PDF/TXT: Returns anonymized text only`);
-  console.log(`GET  /api/document/download/:filename - Download DOCX`);
+  console.log(`  - DOCX, PDF: Returns the text and the download URL of a redacted copy`);
+  console.log(`  - TXT: Returns anonymized text only`);
+  console.log(`GET  /api/document/download/:filename - Download a redacted copy`);
   console.log(`POST /api/stream/anonymize - Stream text anonymization progress`);
   console.log(`POST /api/stream/document - Stream document anonymization progress`);
 });
