@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { after, test } from 'node:test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { readPdf } from '@aismarttalk/anondocs-core';
@@ -32,9 +30,7 @@ test('keeps the response contract and every other word', async () => {
 test('a PDF comes back as a clean PDF', async () => {
   const d = await PDFDocument.create();
   d.addPage().drawText('Rapport de Zorblax, 06 12 34 56 78, suite', { x: 40, y: 500, size: 12, font: await d.embedFont(StandardFonts.Helvetica) });
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'anon-')), 'x.pdf');
-  fs.writeFileSync(file, await d.save());
-  const r = await documentService.anonymize(file, 'x.pdf');
+  const r = await documentService.anonymize(await d.save(), 'x.pdf');
   assert.deepEqual(r.leaks, []);
   const copy = documentService.find(r.filename!)!;
   const text = (await readPdf(fs.readFileSync(copy))).pages[0].text;

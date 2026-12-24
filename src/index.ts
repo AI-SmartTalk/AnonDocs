@@ -91,8 +91,9 @@ const cleanupOldFiles = () => {
 
 cleanupOldFiles(); // Run on startup
 const cleanupInterval = setInterval(cleanupOldFiles, 5 * 60 * 1000); // Every 5 minutes
+cleanupInterval.unref(); // The HTTP server keeps the process alive, not this timer
 
-app.listen(port, () => {
+export const server = app.listen(port, () => {
   console.log(`AnonDocs API running on port ${port}`);
   console.log(`POST /api/anonymize - Anonymize text`);
   console.log(`POST /api/document - Anonymize document`);

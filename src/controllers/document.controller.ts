@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import fs from 'fs';
 import path from 'path';
 import { documentService, DocumentResult } from '../services/document.service';
 import { LLMProvider } from '../services/llm.service';
@@ -25,13 +24,11 @@ export class DocumentController {
         res.status(400).json({ error: 'Invalid provider. Must be one of: openai, anthropic, ollama' });
         return;
       }
-      const result = await documentService.anonymize(req.file.path, req.file.originalname, provider as LLMProvider);
+      const result = await documentService.anonymize(req.file.buffer, req.file.originalname, provider as LLMProvider);
       res.json({ success: true, data: withDownload(req, result) });
     } catch (error) {
       console.error('Error in anonymizeDocument controller:', error instanceof Error ? error.message : error);
       res.status(500).json({ error: 'Failed to anonymize document', message: toClientMessage(error) });
-    } finally {
-      fs.rmSync(req.file.path, { force: true });
     }
   }
 

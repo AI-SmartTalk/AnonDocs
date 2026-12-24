@@ -31,8 +31,7 @@ export class DocumentService {
   private ocr?: Promise<Ocr>;
 
   /** Reads, redacts, then attacks the copy. DOCX keep their formatting; PDFs are flattened, so nothing remains under the boxes. */
-  async anonymize(filePath: string, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
-    const bytes = await fs.promises.readFile(filePath);
+  async anonymize(bytes: Uint8Array, originalName: string, provider?: LLMProvider, progress?: EventEmitter): Promise<DocumentResult> {
     const ocr = config.ocr ? await (this.ocr ??= Ocr.create()) : null;
     try {
       const source = await read(bytes, { fileName: originalName, ocr });

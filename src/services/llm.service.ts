@@ -1,6 +1,6 @@
 import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
-import { ChatOllama } from '@langchain/community/chat_models/ollama';
+import { ChatOllama } from '@langchain/ollama';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import type { EntityKind } from '@aismarttalk/anondocs-core';
@@ -36,24 +36,17 @@ export class LLMService {
   private initializeModels() {
     // Initialize OpenAI (or OpenAI-compatible APIs like LocalAI, LM Studio)
     if (config.llm.openai) {
-      const openaiConfig: any = {
-        modelName: config.llm.openai.model,
-        temperature: config.llm.openai.temperature,
-      };
-
-      // Add API key if provided (not needed for some local setups)
-      if (config.llm.openai.apiKey) {
-        openaiConfig.openAIApiKey = config.llm.openai.apiKey;
-      }
-
-      // Add custom base URL if provided (for OpenAI-compatible APIs)
-      if (config.llm.openai.baseURL) {
-        openaiConfig.configuration = {
-          baseURL: config.llm.openai.baseURL,
-        };
-      }
-
-      this.models.set('openai', new ChatOpenAI(openaiConfig));
+      const { apiKey, baseURL, model, temperature } = config.llm.openai;
+      this.models.set(
+        'openai',
+        new ChatOpenAI({
+          model,
+          temperature,
+          // Local OpenAI-compatible servers often need no key, but the client refuses to start without one.
+          apiKey: apiKey || 'not-needed',
+          ...(baseURL ? { configuration: { baseURL } } : {}),
+        })
+      );
       console.log(
         `✓ OpenAI initialized: ${config.llm.openai.model}${
           config.llm.openai.baseURL ? ` (${config.llm.openai.baseURL})` : ''
@@ -66,8 +59,8 @@ export class LLMService {
       this.models.set(
         'anthropic',
         new ChatAnthropic({
-          anthropicApiKey: config.llm.anthropic.apiKey,
-          modelName: config.llm.anthropic.model,
+          apiKey: config.llm.anthropic.apiKey,
+          model: config.llm.anthropic.model,
           temperature: config.llm.anthropic.temperature,
         })
       );

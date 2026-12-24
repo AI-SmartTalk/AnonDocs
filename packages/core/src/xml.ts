@@ -16,14 +16,14 @@ export function xmlText(bytes: Uint8Array) {
   const label = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : /^\s*<\?xml[^>]*encoding=["']([\w-]+)["']/.exec(Buffer.from(bytes.subarray(0, 200)).toString('latin1'))?.[1] ?? 'utf-8';
   let s: string;
   try { s = new TextDecoder(label).decode(bytes); } catch { s = new TextDecoder().decode(bytes); }
-  s = s.replace(/^(\s*<\?xml[^>]*encoding=)["'][\w-]+["']/, '$1"UTF-8"').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t) => encode(t)).replace(/<!--[\s\S]*?-->/g, '');
+  s = s.replace(/^(\s*<\?xml[^>]*encoding=)["'][\w-]+["']/, '$1"UTF-8"').replace(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t) => (t === undefined ? '' : encode(t)));
   return s.includes("='") || s.includes("= '") ? s.replace(/<[^<>]*'[^<>]*>/g, (tag) => tag.replace(/=\s*(?:"([^"]*)"|'([^']*)')/g, (_, d, q) => `="${d ?? q.replace(/"/g, '&quot;')}"`)) : s;
 }
 /** Le préfixe d'un espace de noms est libre : on le ramène à celui que l'on connaît (« x:sheet » → « sheet »). */
 export function usePrefix(xml: string, space: RegExp, want: string) {
   const from = [...xml.matchAll(/xmlns:([\w.-]+)="([^"]*)"/g)].find((m) => space.test(m[2]))?.[1];
   if (!from || from === want) return xml;
-  const to = want ? `${want}:` : '', p = from.replace(/[.]/g, '\\.');
+  const to = want ? `${want}:` : '', p = from.replace(/[.\\-]/g, '\\$&');
   return xml.replace(new RegExp(`(</?|\\s)${p}:(?=[\\w.-]+)`, 'g'), `$1${to}`).replace(new RegExp(`xmlns:${p}=`), want ? `xmlns:${want}=` : 'xmlns=');
 }
 

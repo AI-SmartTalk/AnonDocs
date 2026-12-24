@@ -1,5 +1,6 @@
 const http = require('http');
-const fixture = {anonymizedText:'Contact [NAME] at [EMAIL].',piiDetected:{names:['Jean Dupont'],emails:['jean.dupont@example.com'],addresses:[],phoneNumbers:[],dates:[],organizations:[],other:[]}};
+// `entities`: current contract; the other fields: versions up to the first release.
+const fixture = {entities:[{type:'name',value:'Jean Dupont'},{type:'email',value:'jean.dupont@example.com'}],anonymizedText:'Contact [NAME] at [EMAIL].',piiDetected:{names:['Jean Dupont'],emails:['jean.dupont@example.com'],addresses:[],phoneNumbers:[],dates:[],organizations:[],other:[]}};
 http.createServer((req,res)=>{
   req.resume();
   req.on('end',()=>{
