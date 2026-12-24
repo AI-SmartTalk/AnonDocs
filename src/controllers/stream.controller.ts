@@ -2,8 +2,8 @@ import { toClientMessage } from '../utils/client-error';
 import { Request, Response } from 'express';
 import { EventEmitter } from 'events';
 import { anonymizationService, ProgressEvent } from '../services/anonymization.service';
-import { parserService } from '../services/parser.service';
-import { docxFormatterService } from '../services/docx-formatter.service';
+import { documentService } from '../services/document.service';
+import { withDownload } from './document.controller';
 import { LLMProvider } from '../services/llm.service';
 import fs from 'fs';
 
@@ -70,8 +70,8 @@ export class StreamController {
 
   /**
    * Stream document anonymization progress via SSE
-   * - DOCX: Returns download URL with formatting preserved
-   * - PDF/TXT: Returns only anonymized text
+   * - DOCX, PDF: text and download URL of a redacted copy
+   * - TXT: anonymized text only
    */
   async streamDocumentAnonymization(req: Request, res: Response): Promise<void> {
     if (!req.file) {
@@ -82,9 +82,6 @@ export class StreamController {
     }
 
     const { provider } = req.body;
-    const mimeType = req.file.mimetype;
-    const isDocx =
-      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
     if (provider && !['openai', 'anthropic', 'ollama'].includes(provider)) {
       fs.unlinkSync(req.file.path);
@@ -122,63 +119,19 @@ export class StreamController {
       };
       res.write(`data: ${JSON.stringify(parsingEvent)}\n\n`);
 
-      let text: string;
-
-      if (isDocx) {
-        // Extract text from DOCX
-        text = await docxFormatterService.extractText(req.file.path);
-      } else {
-        // Parse PDF/TXT
-        text = await parserService.parseDocument(req.file.path, req.file.mimetype);
-      }
-
-      if (!text || text.trim().length === 0) {
-        fs.unlinkSync(req.file.path);
-        const errorEvent: ProgressEvent = {
-          type: 'error',
-          progress: 0,
-          message: 'Could not extract text from document',
-        };
-        res.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
-        res.end();
-        return;
-      }
-
-      // Start anonymization with progress tracking
-      const result = await anonymizationService.anonymizeText(
-        text,
+      const result = await documentService.anonymize(
+        req.file.path,
+        req.file.originalname,
         provider as LLMProvider,
         progressEmitter
       );
-
-      // Build final completed event
-      let finalData: any = {
-        ...result,
-      };
-
-      if (isDocx) {
-        // Create anonymized DOCX with formatting preserved using replacements
-        const { filename } = await docxFormatterService.anonymizeDocx(
-          req.file.path,
-          result.replacements
-        );
-
-        // Construct download URL (respect X-Forwarded-Proto from reverse proxy)
-        const protocol = req.get('x-forwarded-proto') || req.protocol;
-        const host = req.get('host');
-        const downloadUrl = `${protocol}://${host}/api/document/download/${filename}`;
-
-        // Add DOCX-specific fields
-        finalData.downloadUrl = downloadUrl;
-        finalData.filename = filename;
-        finalData.originalFilename = req.file.originalname;
-      }
+      const finalData = withDownload(req, result);
 
       // Send ONE final completed event with all data
       const finalEvent: ProgressEvent = {
         type: 'completed',
         progress: 100,
-        message: isDocx ? 'DOCX generated with formatting preserved' : 'Anonymization completed',
+        message: 'Anonymization completed',
         data: finalData,
       };
       res.write(`data: ${JSON.stringify(finalEvent)}\n\n`);
@@ -195,7 +148,7 @@ export class StreamController {
         fs.unlinkSync(req.file.path);
       }
 
-      console.error('Error in stream document anonymization:', error);
+      console.error('Error in stream document anonymization:', error instanceof Error ? error.message : error);
       const errorEvent: ProgressEvent = {
         type: 'error',
         progress: 0,

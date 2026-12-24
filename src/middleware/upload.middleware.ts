@@ -23,13 +23,16 @@ const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterC
   const allowedMimeTypes = [
     'application/pdf',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-outlook',
+    'message/rfc822',
     'text/plain',
   ];
 
   if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Only PDF, DOCX, and TXT files are allowed'));
+    cb(new Error('Only PDF, DOCX, XLSX, EML, MSG and TXT files are allowed'));
   }
 };
 
