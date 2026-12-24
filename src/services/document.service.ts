@@ -78,8 +78,9 @@ export class DocumentService {
 
   /** Path of a copy still available, or null. */
   find(filename: string): string | null {
-    const file = path.join(DOWNLOADS, filename);
-    return FILE.test(filename) && fs.existsSync(file) ? file : null;
+    // The name comes from the folder itself, never from the request.
+    const known = fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS).find((f) => f === filename && FILE.test(f)) : undefined;
+    return known ? path.join(DOWNLOADS, known) : null;
   }
 
   cleanup(ttlMinutes: number): void {

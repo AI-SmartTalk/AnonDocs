@@ -38,7 +38,7 @@ export class DocumentController {
       res.status(404).json({ error: 'File not found' });
       return;
     }
-    res.download(path.resolve(file), req.params.filename);
+    res.download(path.resolve(file), path.basename(file));
   }
 }
 
