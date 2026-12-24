@@ -24,6 +24,13 @@ else
   docker network create "$NET"
 fi
 
+# A running proxy (core: compose project in /opt/proxy) is never recreated from here.
+if [[ "$(docker inspect -f '{{.State.Running}}' nginx-proxy 2>/dev/null)" = true ]]; then
+  echo "✓ edge proxy already running ($(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' nginx-proxy)); left untouched"
+  docker exec nginx-proxy nginx -t
+  exit 0
+fi
+
 echo "→ starting edge proxy"
 cd "$HERE/edge-proxy"
 docker compose up -d
